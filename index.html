@@ -7,7 +7,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#1e3a8a">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Aptis ESOL 5-Skills Master Studio (v4.5 · Zero → B2 Interactive Mastery &amp; PWA · Sync v28)</title>
+<title>Aptis ESOL 5-Skills Master Studio (v5.1 · Zero → B2 Interactive Mastery &amp; PWA · Sync v28)</title>
 <style>
 :root {
   --bg: #f4f6fb;
@@ -1090,6 +1090,7 @@ table.data-table th {
 
 </style>
 <link rel="stylesheet" href="./css/foundation.css">
+<link rel="stylesheet" href="./css/playbook_v5.css">
 </head>
 <body>
 
@@ -1098,7 +1099,7 @@ table.data-table th {
     <div class="brand-logo">A5</div>
     <div>
       <div class="brand-title">Aptis ESOL 5-Skills Master Studio</div>
-      <div class="brand-sub">v4.5 · Zero → B2 Interactive Mastery &amp; PWA · Sync v28</div>
+      <div class="brand-sub">v5.1 · Zero → B2 Interactive Mastery &amp; PWA · Sync v28</div>
     </div>
   </div>
   <nav class="nav-tabs" role="tablist" aria-label="Điều hướng phân hệ Studio">
@@ -1112,7 +1113,7 @@ table.data-table th {
     <button class="nav-tab" data-tab="speaking" role="tab" aria-selected="false">5. Speaking <span class="tab-meta">12p · 24 đề</span></button>
     <button class="nav-tab" data-tab="writing" role="tab" aria-selected="false">6. Writing <span class="tab-meta">50p · 23 club</span></button>
     <button class="nav-tab" data-tab="errors" role="tab" aria-selected="false">🩹 Sổ Lỗi</button>
-    <button class="nav-tab" data-tab="drills" role="tab" aria-selected="false">7. Drill Lab <span class="tab-meta">BT427–450</span></button>
+    <button class="nav-tab" data-tab="playbook" role="tab" aria-selected="false">7. ⚡ Mẹo · Key &amp; Form <span class="tab-meta">B2–C1</span></button>
     <button class="nav-tab" data-tab="mindmap" role="tab" aria-selected="false">🗺️ Bản đồ Kiến thức</button>
   </nav>
   <div class="topbar-actions">
@@ -1136,7 +1137,7 @@ table.data-table th {
       <div id="foundation-overview-slot"></div>
       <div class="cefr-summary">
         <div>
-          <div style="font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#bfdbfe;font-weight:700;">Máy tính điểm CEFR Aptis ESOL · Ngưỡng §257 · Phiên bản v4.5</div>
+          <div style="font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#bfdbfe;font-weight:700;">Máy tính điểm CEFR Aptis ESOL · Ngưỡng §257 · Phiên bản v5.1</div>
           <h1 style="margin:4px 0 6px;font-size:22px;font-weight:800;">Kết quả Overall dự kiến</h1>
           <div id="studio-scale-summary" style="font-size:12.5px;color:#dbeafe;margin-bottom:6px;font-weight:600;">3 đề Core (150 câu) · 3 đề Reading · 3 đề Listening (75 câu) · 24 bộ Speaking · 23 club Writing · 24 Drills</div>
           <div id="cefr-rule-note" style="font-size:13.5px;color:#e0f2fe;max-width:650px;"></div>
@@ -1373,6 +1374,9 @@ table.data-table th {
     </div>
     <iframe id="iframe-writing" class="iframe-stage" title="Aptis Writing B2-C1 v2"></iframe>
   </section>
+
+  <!-- TAB 7: PLAYBOOK v5.1 (MẸO · KEY SỐ HOÁ · FORM CHUẨN · ÔN 72H & IN A4) -->
+  <section id="tab-playbook" class="tab-panel"><div class="container"><div id="playbook-studio-root"></div></div></section>
 
   <!-- TAB 7: DRILL LAB (BT427–BT450) -->
   <section id="tab-drills" class="tab-panel">
@@ -1932,6 +1936,13 @@ if (typeof ResizeObserver !== "undefined") {
 
 const mountedIframes = { speaking: false, writing: false };
 function switchTab(tabName) {
+  if (tabName === "drills") {
+    switchTab("playbook");
+    if (window.APTIS && APTIS.modules && APTIS.modules.playbook && typeof APTIS.modules.playbook.openDrillsBridge === "function") {
+      APTIS.modules.playbook.openDrillsBridge();
+    }
+    return;
+  }
   if (tabName !== "listening" && typeof stopSpeech === "function") {
     try { stopSpeech(); } catch (e) {}
   }
@@ -1965,6 +1976,9 @@ function switchTab(tabName) {
     mountIframeFromUrl("writing", "iframe-writing", APP_IFRAME_URLS.writing);
   }
   if (window.APTIS && APTIS.modules) {
+    if (tabName === "playbook" && APTIS.modules.playbook && typeof APTIS.modules.playbook.mount === "function") {
+      APTIS.modules.playbook.mount(document.getElementById("playbook-studio-root"));
+    }
     if (tabName === "ipa" && APTIS.modules.ipa && typeof APTIS.modules.ipa.mount === "function") {
       APTIS.modules.ipa.mount(document.getElementById("ipa-studio-root"));
     }
@@ -4778,20 +4792,21 @@ document.getElementById("btn-export-json").addEventListener("click", () => {
     vocabMastered: Object.assign({}, (window.APTIS && APTIS.store ? APTIS.store.get().vocabMastered : vocabMastered) || vocabMastered),
     iframeData: Object.assign({}, iframeStore)
   };
-  const backup = (window.APTIS && APTIS.store && typeof APTIS.store.exportV4Payload === "function")
-    ? APTIS.store.exportV4Payload(baseBackup)
+  const exporter = (window.APTIS && APTIS.store && (APTIS.store.exportV5Payload || APTIS.store.exportV4Payload));
+  const backup = (typeof exporter === "function")
+    ? exporter(baseBackup)
     : baseBackup;
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   const stamp = new Date().toISOString().slice(0, 10);
   a.href = url;
-  a.download = `aptis_esol_v40_progress_${stamp}.json`;
+  a.download = `aptis_esol_v50_progress_${stamp}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 15000);
-  showToast("Đã xuất tệp sao lưu JSON tiến độ 5 kỹ năng, FSRS & Sổ Lỗi (v4.0).");
+  showToast("Đã xuất tệp sao lưu JSON tiến độ 5 kỹ năng, FSRS & Sổ Lỗi (v5.1).");
 });
 
 const importInput = document.getElementById("input-import-json");
@@ -4873,8 +4888,9 @@ importInput.addEventListener("change", () => {
         });
         iframeStore = cleanIf;
       }
-      if (window.APTIS && APTIS.store && typeof APTIS.store.importV4Payload === "function") {
-        APTIS.store.importV4Payload(data);
+      const importer = (window.APTIS && APTIS.store && (APTIS.store.importV5Payload || APTIS.store.importV4Payload));
+      if (typeof importer === "function") {
+        importer(data);
         const synced = APTIS.store.get();
         vocabMastered = Object.assign({}, synced.vocabMastered || vocabMastered);
       }
@@ -4906,12 +4922,13 @@ importInput.addEventListener("change", () => {
         if (APTIS.modules.vocab && typeof APTIS.modules.vocab.refreshDecay === "function") APTIS.modules.vocab.refreshDecay();
         if (APTIS.modules.grammar && typeof APTIS.modules.grammar.refresh === "function") APTIS.modules.grammar.refresh();
         if (APTIS.modules.hub && typeof APTIS.modules.hub.refresh === "function") APTIS.modules.hub.refresh();
+        if (APTIS.modules.playbook && typeof APTIS.modules.playbook.refresh === "function") APTIS.modules.playbook.refresh();
       }
       ["iframe-speaking", "iframe-writing"].forEach(fid => {
         const fr = document.getElementById(fid);
         if (fr && fr.contentWindow) pushIframeInit(fr.contentWindow, true);
       });
-      showToast("Đã khôi phục tiến độ v4.0 từ tệp JSON thành công!");
+      showToast("Đã khôi phục tiến độ v5.1 từ tệp JSON thành công!");
     } catch (err) {
       showToast("Lỗi nhập JSON: " + (err && err.message ? err.message : "Tệp không hợp lệ"));
     }
@@ -4945,6 +4962,10 @@ renderMindmapTab();
 <script src="./data/vocab_foundation.js"></script>
 <script src="./data/vocab_ngsl_v45.js"></script>
 <script src="./data/diagnostic_error_data.js"></script>
+<script src="./data/exam_hacks_v5.js"></script>
+<script src="./data/digitized_keys_v5.js"></script>
+<script src="./data/standard_forms_v5.js"></script>
+<script src="./data/playbook_v51_data.js"></script>
 <script src="./js/store_v4.js"></script>
 <script src="./js/fsrs_engine.js"></script>
 <script src="./js/audio_engine.js"></script>
@@ -4956,6 +4977,8 @@ renderMindmapTab();
 <script src="./js/pwa_install.js"></script>
 <script src="./js/grammar_lab_v45.js"></script>
 <script src="./js/vocab_recall_v45.js"></script>
+<script src="./js/playbook_v51_extensions.js"></script>
+<script src="./js/playbook_studio_v5.js"></script>
 <script src="./js/study_companion_v45.js"></script>
 </body>
 </html>

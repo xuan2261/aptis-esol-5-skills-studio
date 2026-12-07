@@ -14,7 +14,7 @@
   var APTIS = (global.APTIS = global.APTIS || {});
   APTIS.modules = APTIS.modules || {};
 
-  var PRIMARY_FOUNDATION_TABS = ["overview", "ipa", "grammar", "vocab", "listening", "errors"];
+  var PRIMARY_FOUNDATION_TABS = ["overview", "playbook", "ipa", "grammar", "vocab", "listening", "errors"];
   var ALWAYS_HIDDEN_FOUNDATION_TABS = ["drills", "mindmap"];
   var COLLAPSIBLE_SKILL_TABS = ["core", "reading", "speaking", "writing"];
 
@@ -117,31 +117,36 @@
 
   function switchToTab(tabName) {
     if (!global.document) return;
+    var isDrillsAlias = tabName === "drills";
+    var targetTab = isDrillsAlias ? "playbook" : tabName;
     var mode = getMode();
     if (mode === "foundation") {
-      if (COLLAPSIBLE_SKILL_TABS.indexOf(tabName) !== -1 && !ui.expandSkills) {
+      if (COLLAPSIBLE_SKILL_TABS.indexOf(targetTab) !== -1 && !ui.expandSkills) {
         ui.expandSkills = true;
         applyModeLayout();
-      } else if (ALWAYS_HIDDEN_FOUNDATION_TABS.indexOf(tabName) !== -1) {
+      } else if (targetTab === "mindmap") {
         setMode("exam");
       }
     }
 
     if (typeof global.switchTab === "function") {
-      global.switchTab(tabName);
+      global.switchTab(isDrillsAlias ? "drills" : targetTab);
     } else {
       global.document.querySelectorAll(".nav-tab").forEach(function (btn) {
-        var active = btn.dataset.tab === tabName;
+        var active = btn.dataset.tab === targetTab;
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-selected", active ? "true" : "false");
       });
       global.document.querySelectorAll("main > section").forEach(function (sec) {
-        sec.classList.toggle("active", sec.id === "tab-" + tabName);
+        sec.classList.toggle("active", sec.id === "tab-" + targetTab);
       });
+      if (isDrillsAlias && APTIS.modules && APTIS.modules.playbook && typeof APTIS.modules.playbook.openDrillsBridge === "function") {
+        APTIS.modules.playbook.openDrillsBridge();
+      }
     }
   }
 
-  // Readable label lookup across IPA / Grammar / Vocab / Traps
+  // Readable label lookup across IPA / Grammar / Vocab / Traps / Playbook v5.0
   function getNodeDisplayLabel(cid) {
     var ns = nsOf(cid);
     var r = rawId(cid);
@@ -205,10 +210,107 @@
       }
       return "Bẫy Listening " + r;
     }
+    if (ns === "hack") {
+      var eh = APTIS.data && APTIS.data.examHacks;
+      if (eh) {
+        var hacks = eh.tacticalHacks || [];
+        for (var hi = 0; hi < hacks.length; hi++) {
+          if (hacks[hi].id === r || hacks[hi].id === "hack_" + r) {
+            return (hacks[hi].icon ? hacks[hi].icon + " " : "⚡ ") + hacks[hi].title;
+          }
+        }
+        var mns = eh.mnemonics || [];
+        for (var mi = 0; mi < mns.length; mi++) {
+          if (mns[mi].id === r || mns[mi].id === "mn_" + r) {
+            return "🎵 " + mns[mi].title;
+          }
+        }
+      }
+      return "⚡ Mẹo · " + r;
+    }
+    if (ns === "key") {
+      var dk = APTIS.data && APTIS.data.digitizedKeys;
+      if (dk) {
+        var cts = dk.coreTriggers || [];
+        for (var ci = 0; ci < cts.length; ci++) {
+          if (cts[ci].id === cid || rawId(cts[ci].id) === r) {
+            return "🔑 " + (cts[ci].trigger || cts[ci].ruleShort || r);
+          }
+        }
+        var r2s = dk.r2Chains || [];
+        for (var r2i = 0; r2i < r2s.length; r2i++) {
+          if (r2s[r2i].id === cid || rawId(r2s[r2i].id) === r) {
+            return "🔗 P2: " + r2s[r2i].title;
+          }
+        }
+        var r3s = dk.r3Matrices || [];
+        for (var r3i = 0; r3i < r3s.length; r3i++) {
+          if (r3s[r3i].id === cid || rawId(r3s[r3i].id) === r) {
+            return "🔍 P3: " + r3s[r3i].title;
+          }
+        }
+        var r4s = dk.r4AnchorPairs || [];
+        for (var r4i = 0; r4i < r4s.length; r4i++) {
+          if (r4s[r4i].id === cid || rawId(r4s[r4i].id) === r) {
+            return "🎯 P4: " + r4s[r4i].title;
+          }
+        }
+        var lss = dk.listeningSignals || [];
+        for (var lsi = 0; lsi < lss.length; lsi++) {
+          if (lss[lsi].id === cid || rawId(lss[lsi].id) === r) {
+            return "🎧 " + (lss[lsi].part || "Listening") + " · " + (lss[lsi].mnemonic || lss[lsi].question || r);
+          }
+        }
+      }
+      return "🔑 Key · " + r;
+    }
+    if (ns === "ckey") {
+      var ckState = getState().customKeys;
+      var decks = ckState && Array.isArray(ckState.decks) ? ckState.decks : [];
+      for (var di = 0; di < decks.length; di++) {
+        var dObj = decks[di];
+        if (!dObj || !dObj.deckId) continue;
+        if (r === dObj.deckId) return "📥 " + (dObj.title || r);
+        var pref = dObj.deckId + "_";
+        if (r.indexOf(pref) === 0) {
+          var iid = r.slice(pref.length);
+          var dItems = Array.isArray(dObj.items) ? dObj.items : [];
+          for (var ii = 0; ii < dItems.length; ii++) {
+            if (dItems[ii] && dItems[ii].iid === iid) {
+              var qTxt = String(dItems[ii].q || dItems[ii].a || dObj.title || r);
+              return "📥 " + (qTxt.length > 60 ? qTxt.slice(0, 57) + "…" : qTxt);
+            }
+          }
+          return "📥 " + (dObj.title || r);
+        }
+      }
+      return "📥 Custom Key · " + r;
+    }
+    if (ns === "form") {
+      var sf = APTIS.data && APTIS.data.standardForms;
+      var fParts = r.split(":");
+      var formId = fParts[0];
+      var tier = fParts[1] || "";
+      if (sf) {
+        var fList = sf.forms || [];
+        for (var fi = 0; fi < fList.length; fi++) {
+          if (fList[fi].id === formId) {
+            return "📋 " + fList[fi].titleVi + (tier ? " (" + tier + ")" : "");
+          }
+        }
+        var ideas = sf.ideaBank || [];
+        for (var idi = 0; idi < ideas.length; idi++) {
+          if (ideas[idi].id === formId) {
+            return "💡 Ý: " + ideas[idi].titleVi;
+          }
+        }
+      }
+      return "📋 Form · " + r;
+    }
     return cid;
   }
 
-  // Deep navigation to IPA / Grammar / Vocab / Listening Traps
+  // Deep navigation to IPA / Grammar / Vocab / Listening Traps / Playbook v5.0
   function navigateToNode(canonNodeId) {
     var cid = canonId("voc", canonNodeId);
     var ns = nsOf(cid);
@@ -282,6 +384,20 @@
           APTIS.modules.grammar.openSubTab("alchemy");
         }
       }
+      return true;
+    }
+
+    if (ns === "hack" || ns === "key" || ns === "ckey" || ns === "form") {
+      switchToTab("playbook");
+      var pbMod = APTIS.modules && APTIS.modules.playbook;
+      if (pbMod) {
+        if (typeof pbMod.openItem === "function") {
+          pbMod.openItem(cid);
+        } else if (typeof pbMod.mount === "function") {
+          pbMod.mount(global.document && global.document.getElementById("playbook-studio-root"));
+        }
+      }
+      if (global.scrollTo) global.scrollTo({ top: 0, behavior: "smooth" });
       return true;
     }
 
@@ -564,7 +680,7 @@
           nav.appendChild(expandBtn);
         }
         expandBtn.classList.remove("foundation-hidden");
-        expandBtn.textContent = ui.expandSkills ? "◀ Thu gọn 6 tab" : "+ Đề Core·R·S·W";
+        expandBtn.textContent = ui.expandSkills ? "◀ Thu gọn 7 tab" : "+ Đề Core·R·S·W";
 
         if (!badgeChip) {
           badgeChip = doc.createElement("button");
@@ -598,6 +714,10 @@
     if (typeof global.syncTopbarHeight === "function") {
       try { global.syncTopbarHeight(); } catch (e) {}
     }
+
+    if (APTIS.modules && APTIS.modules.playbook && typeof APTIS.modules.playbook.onModeChange === "function") {
+      try { APTIS.modules.playbook.onModeChange(mode); } catch (e) {}
+    }
   }
 
   function setMode(nextMode) {
@@ -608,7 +728,7 @@
     }
     applyModeLayout();
     renderAutopilotHero();
-    notifyToast(m === "foundation" ? "Đã bật chế độ 🌱 Xây Nền (tập trung 6 trụ gốc)." : "Đã bật chế độ 🎯 Thực Chiến (đầy đủ 12 tabs B2–C1).");
+    notifyToast(m === "foundation" ? "Đã bật chế độ 🌱 Xây Nền (tập trung 7 trụ gốc)." : "Đã bật chế độ 🎯 Thực Chiến (đầy đủ 12 tabs B2–C1).");
   }
 
   // =========================================================================
@@ -1272,6 +1392,9 @@
           ? "Lò Luyện Câu & Bảng ghép EPI (A1 → B2) không sợ bí từ"
           : "Thực hành nói/viết khung Aptis P1–P4 đúng đồng hồ",
         btnText: "Đi tới bài học →",
+        extraHtml: getMode() === "exam"
+          ? '<button type="button" class="btn btn-xs" data-hero-open-forms>📋 Xưởng Form</button>'
+          : "",
         action: function () {
           if (getMode() === "foundation") {
             switchToTab("grammar");
@@ -1294,8 +1417,9 @@
         '<div class="autopilot-task-title">' + (done ? "✅ " : "") + esc(t.title) + "</div>" +
         '<div class="autopilot-task-sub">' + esc(t.sub) + "</div>" +
         "</div>" +
-        '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">' +
         '<button type="button" class="btn btn-xs" data-hero-toggle="' + t.block + '">' + (done ? "Đã xong" : "Đánh dấu") + "</button>" +
+        (t.extraHtml || "") +
         '<button type="button" class="btn btn-primary btn-xs" data-hero-goto="' + t.block + '">' + esc(t.btnText) + "</button>" +
         "</div>" +
         "</div>";
@@ -1353,6 +1477,14 @@
     slot.querySelectorAll("[data-hero-toggle]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         toggleAutopilotBlock(btn.getAttribute("data-hero-toggle"));
+      });
+    });
+    slot.querySelectorAll("[data-hero-open-forms]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        switchToTab("playbook");
+        if (APTIS.modules && APTIS.modules.playbook && typeof APTIS.modules.playbook.openSubTab === "function") {
+          APTIS.modules.playbook.openSubTab("forms");
+        }
       });
     });
     slot.querySelectorAll("[data-hero-goto]").forEach(function (btn) {

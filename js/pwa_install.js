@@ -1,5 +1,5 @@
 /* =========================================================================
-   Aptis ESOL 5-Skills Master Studio v4.5 — PWA Install & Offline Controller
+   Aptis ESOL 5-Skills Master Studio v5.1 — PWA Install & Offline Controller
    IIFE Classic Script -> window.APTIS.pwa
    Follows Modern Web Guidance (install-web-app) & safe file:// fallback.
    ========================================================================= */
@@ -103,7 +103,7 @@
       if (typeof global.dispatchEvent === "function" && typeof global.CustomEvent === "function") {
         global.dispatchEvent(
           new global.CustomEvent("aptis:offline-ready", {
-            detail: { ready: true, cacheName: "aptis-studio-v45" }
+            detail: { ready: true, cacheName: "aptis-studio-v51" }
           })
         );
       }
@@ -111,7 +111,7 @@
 
     if (shouldToast && !offlineNotified) {
       offlineNotified = true;
-      var sessionKey = "aptis_v45_offline_notified";
+      var sessionKey = "aptis_v51_offline_notified";
       var alreadyShown = false;
       try {
         if (global.sessionStorage) {
@@ -244,6 +244,9 @@
 
     nav.serviceWorker.addEventListener("controllerchange", function () {
       markOfflineReady(!hadController);
+      if (hadController) {
+        notifyToast("✨ Đã tải xong bản cập nhật v5.1 (Playbook Full) — Tải lại trang để áp dụng.");
+      }
     });
 
     try {

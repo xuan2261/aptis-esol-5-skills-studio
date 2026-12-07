@@ -24,8 +24,9 @@
 
   var state = {
     open: false,
-    activeTab: "vocab", // vocab | grammar | ipa
+    activeTab: "vocab", // vocab | grammar | ipa | playbook
     query: "",
+    skillFilter: "",
     wide: false,
     lastFocusedEl: null,
     // Phonics X-Ray widget state (survives #ipa-studio-root re-renders)
@@ -52,6 +53,7 @@
   var ipaWrapped = false;
   var timerObserver = null;
   var liveTimerIdsBound = false;
+  var examGuardSubscribed = false;
   var searchDebounceHandle = null;
 
   // ==================== UTILITIES ====================
@@ -760,31 +762,373 @@
     return scored.map(function (s) { return s.item; });
   }
 
+  function getPlaybookIndex(ignoreSkillFilter) {
+    var rawList = null;
+    try {
+      if (APTIS.modules && APTIS.modules.playbook && typeof APTIS.modules.playbook.getSearchIndex === "function") {
+        var modRes = APTIS.modules.playbook.getSearchIndex();
+        if (Array.isArray(modRes) && modRes.length > 0) {
+          rawList = modRes;
+        }
+      }
+    } catch (e) {}
+
+    var list = [];
+    if (rawList) {
+      for (var i = 0; i < rawList.length; i++) {
+        var r = rawList[i];
+        if (!r || typeof r !== "object") continue;
+        var skillVal = String(r.skill || r.category || "").toLowerCase();
+        var skillsArr = Array.isArray(r.skills)
+          ? r.skills.map(function (s) { return String(s || "").toLowerCase(); })
+          : (skillVal ? [skillVal] : []);
+        var titleStr = String(r.title || r.label || r.trigger || r.name || "");
+        var line2Str = String(r.line2 || r.summary || r.doNow || r.ruleShort || r.chant || r.subtitle || r.answer || "");
+        var line3Str = String(r.line3 || r.example || r.example1Line || r.stem || r.warning || r.antiTrap || "");
+        var badgeStr = String(r.badge || r.part || r.tag || r.kind || (skillVal ? skillVal.toUpperCase() : "v5.0"));
+        var ttsStr = String(r.ttsText || r.speakText || r.en || "");
+        var cidStr = String(r.canonId || r.id || "");
+        list.push({
+          kind: "playbook",
+          canonId: cidStr,
+          skill: skillVal,
+          skills: skillsArr,
+          badge: badgeStr,
+          title: titleStr,
+          line2: line2Str,
+          line3: line3Str,
+          ttsText: ttsStr,
+          _normTitle: normText(r._normTitle || [titleStr, skillVal, badgeStr].join(" ")),
+          _normAll: normText(r._normAll || [cidStr, skillVal, skillsArr.join(" "), badgeStr, titleStr, line2Str, line3Str, ttsStr, r.keywords || ""].join(" "))
+        });
+      }
+    } else {
+      var eh = (APTIS.data && APTIS.data.examHacks) || {};
+      var hacks = Array.isArray(eh.tacticalHacks) ? eh.tacticalHacks : [];
+      hacks.forEach(function (h) {
+        var cid = (APTIS.id && typeof APTIS.id.canon === "function") ? APTIS.id.canon("hack", h.id) : ("hack:" + h.id);
+        var sk = String(h.skill || "").toLowerCase();
+        var badge = (sk ? sk.toUpperCase() : "MẸO") + (h.part ? " · " + h.part : "");
+        var title = (h.icon ? h.icon + " " : "⚡ ") + (h.title || h.id || "");
+        var l2 = (h.whenSee ? "Khi thấy: " + h.whenSee + " → " : "") + (h.doNow || "");
+        var l3 = h.example1Line ? ("VD: " + h.example1Line) : (h.exceptionNote || "");
+        list.push({
+          kind: "playbook",
+          canonId: cid,
+          skill: sk,
+          skills: sk ? [sk] : [],
+          badge: badge,
+          title: title,
+          line2: l2,
+          line3: l3,
+          ttsText: h.example1Line || "",
+          _normTitle: normText(title + " " + sk + " " + badge),
+          _normAll: normText([cid, sk, badge, title, l2, l3, h.exceptionNote || ""].join(" "))
+        });
+      });
+
+      var mns = Array.isArray(eh.mnemonics) ? eh.mnemonics : [];
+      mns.forEach(function (m) {
+        var cid = (APTIS.id && typeof APTIS.id.canon === "function") ? APTIS.id.canon("hack", m.id) : ("hack:" + m.id);
+        var cat = String(m.category || "").toLowerCase();
+        var skList = cat === "ipa" ? ["speaking", "listening"] : cat === "grammar" ? ["core", "writing", "speaking"] : (cat ? [cat] : []);
+        var badge = "🎵 Thần chú · " + (cat ? cat.toUpperCase() : "v5");
+        var title = m.title || m.id || "";
+        var l2 = m.chant || "";
+        var l3 = m.warning || "";
+        list.push({
+          kind: "playbook",
+          canonId: cid,
+          skill: cat,
+          skills: skList,
+          badge: badge,
+          title: title,
+          line2: l2,
+          line3: l3,
+          ttsText: "",
+          _normTitle: normText(title + " " + cat),
+          _normAll: normText([cid, cat, badge, title, l2, l3].join(" "))
+        });
+      });
+
+      var sr = eh.speakingRescue || {};
+      (Array.isArray(sr.fillers) ? sr.fillers : []).forEach(function (f) {
+        var title = f.en || "";
+        var l2 = (f.vi || "") + (f.buySec ? " (mua ~" + f.buySec + "s)" : "");
+        list.push({
+          kind: "playbook",
+          canonId: "hack:hack_speak_no_silence",
+          skill: "speaking",
+          skills: ["speaking"],
+          badge: "🎙️ Filler · " + (f.tag || "Speaking"),
+          title: title,
+          line2: l2,
+          line3: "",
+          ttsText: f.en || "",
+          _normTitle: normText(title + " " + (f.tag || "")),
+          _normAll: normText(["speaking filler", f.tag || "", title, l2].join(" "))
+        });
+      });
+      (Array.isArray(sr.paraphrasePatterns) ? sr.paraphrasePatterns : []).forEach(function (p) {
+        var title = (p.name || "") + (p.formula ? " (" + p.formula + ")" : "");
+        var l2 = p.ex || "";
+        list.push({
+          kind: "playbook",
+          canonId: "hack:hack_speak_paraphrase",
+          skill: "speaking",
+          skills: ["speaking"],
+          badge: "🛟 Paraphrase",
+          title: title,
+          line2: l2,
+          line3: "",
+          ttsText: p.ex || "",
+          _normTitle: normText(title),
+          _normAll: normText(["speaking paraphrase", title, l2].join(" "))
+        });
+      });
+
+      var dk = (APTIS.data && APTIS.data.digitizedKeys) || {};
+      (Array.isArray(dk.coreTriggers) ? dk.coreTriggers : []).forEach(function (k) {
+        var title = (k.trigger || "") + (k.ruleShort ? " → " + k.ruleShort : "");
+        var l2 = (k.stem || "") + (k.answer ? " ✓ " + k.answer : "");
+        var l3 = k.antiTrap || k.mnemonic || "";
+        var tts = k.stem && k.answer ? String(k.stem).replace(/___/g, k.answer) : "";
+        list.push({
+          kind: "playbook",
+          canonId: k.id || "",
+          skill: "core",
+          skills: ["core"],
+          badge: "🔑 Core · " + (k.category || k.cefr || ""),
+          title: title,
+          line2: l2,
+          line3: l3,
+          ttsText: tts,
+          _normTitle: normText(title + " " + (k.answer || "")),
+          _normAll: normText([k.id, "core", k.category, k.cefr, title, l2, l3, k.mnemonic].join(" "))
+        });
+      });
+      (Array.isArray(dk.r2Chains) ? dk.r2Chains : []).forEach(function (r2) {
+        list.push({
+          kind: "playbook",
+          canonId: r2.id || "",
+          skill: "reading",
+          skills: ["reading"],
+          badge: "🔗 Reading P2",
+          title: r2.title || "",
+          line2: r2.storyMantraVi || "",
+          line3: r2.givenFirst || "",
+          ttsText: r2.givenFirst || "",
+          _normTitle: normText("reading p2 " + (r2.title || "")),
+          _normAll: normText([r2.id, "reading p2", r2.title, r2.storyMantraVi, r2.givenFirst].join(" "))
+        });
+      });
+      (Array.isArray(dk.r3Matrices) ? dk.r3Matrices : []).forEach(function (r3) {
+        var ess = (r3.personas || []).map(function (p) { return p.essenceVi; }).filter(Boolean).join(" · ");
+        list.push({
+          kind: "playbook",
+          canonId: r3.id || "",
+          skill: "reading",
+          skills: ["reading"],
+          badge: "🔍 Reading P3",
+          title: r3.title || "",
+          line2: ess,
+          line3: "",
+          ttsText: "",
+          _normTitle: normText("reading p3 " + (r3.title || "")),
+          _normAll: normText([r3.id, "reading p3", r3.title, ess].join(" "))
+        });
+      });
+      (Array.isArray(dk.r4AnchorPairs) ? dk.r4AnchorPairs : []).forEach(function (r4) {
+        var d8 = r4.distractor8 ? ("Diệt #8 (" + r4.distractor8.trapType + "): " + r4.distractor8.killMantraVi) : "";
+        list.push({
+          kind: "playbook",
+          canonId: r4.id || "",
+          skill: "reading",
+          skills: ["reading"],
+          badge: "🎯 Reading P4",
+          title: r4.title || "",
+          line2: d8,
+          line3: "",
+          ttsText: "",
+          _normTitle: normText("reading p4 " + (r4.title || "")),
+          _normAll: normText([r4.id, "reading p4", r4.title, d8].join(" "))
+        });
+      });
+      (Array.isArray(dk.listeningSignals) ? dk.listeningSignals : []).forEach(function (ls) {
+        var title = (ls.mnemonic || ls.trapType || "") + (ls.answer ? " → " + ls.answer : "");
+        var l2 = ls.question || "";
+        var l3 = ls.paraphraseOrLogic || "";
+        list.push({
+          kind: "playbook",
+          canonId: ls.id || "",
+          skill: "listening",
+          skills: ["listening"],
+          badge: "🎧 Listening " + (ls.part || ""),
+          title: title,
+          line2: l2,
+          line3: l3,
+          ttsText: ls.question || "",
+          _normTitle: normText("listening " + (ls.part || "") + " " + title),
+          _normAll: normText([ls.id, "listening", ls.part, ls.trapType, title, l2, l3].join(" "))
+        });
+      });
+
+      var sf = (APTIS.data && APTIS.data.standardForms) || {};
+      (Array.isArray(sf.forms) ? sf.forms : []).forEach(function (f) {
+        var fSk = String(f.skill || "").toLowerCase();
+        var tierKey = f.tiers && f.tiers.B2 ? "B2" : "C1";
+        var sample = (f.tiers && f.tiers[tierKey] && f.tiers[tierKey].filledSample) || "";
+        var l2 = (f.frameworkRef ? f.frameworkRef + " · " : "") + (f.limits ? (f.limits.minWords + "–" + f.limits.maxWords + " từ") : "");
+        list.push({
+          kind: "playbook",
+          canonId: "form:" + f.id + ":" + tierKey,
+          skill: fSk,
+          skills: fSk ? [fSk] : [],
+          badge: "📋 Form " + (fSk ? fSk.toUpperCase() : "") + " " + (f.part || ""),
+          title: f.titleVi || f.id,
+          line2: l2,
+          line3: sample ? sample.slice(0, 110) + (sample.length > 110 ? "…" : "") : "",
+          ttsText: sample,
+          _normTitle: normText((f.titleVi || "") + " " + fSk + " " + (f.part || "")),
+          _normAll: normText([f.id, fSk, f.part, f.titleVi, f.frameworkRef, sample].join(" "))
+        });
+      });
+      (Array.isArray(sf.ideaBank) ? sf.ideaBank : []).forEach(function (idea) {
+        var title = "💡 " + (idea.titleVi || idea.id) + " (" + (idea.titleEn || "") + ")";
+        var l2 = (idea.phrasesB1B2 || []).join(" · ");
+        var l3 = idea.speaking10s || idea.writingFormalB2 || "";
+        list.push({
+          kind: "playbook",
+          canonId: "form:S4_STORY:B2",
+          skill: "speaking",
+          skills: ["speaking", "writing"],
+          badge: "💡 12 Ý Vạn Năng",
+          title: title,
+          line2: l2,
+          line3: l3,
+          ttsText: idea.speaking10s || idea.writingFormalB2 || "",
+          _normTitle: normText(title + " " + l2),
+          _normAll: normText([idea.id, "speaking writing y van nang", title, l2, l3, idea.writingInformal || "", idea.fitGood || ""].join(" "))
+        });
+      });
+      (Array.isArray(sf.coreFunctions11) ? sf.coreFunctions11 : []).forEach(function (fn) {
+        list.push({
+          kind: "playbook",
+          canonId: "form:S4_STORY:B2",
+          skill: "speaking",
+          skills: ["speaking"],
+          badge: "💬 Cụm §259 · " + (fn.labelVi || ""),
+          title: fn.b2 || "",
+          line2: fn.c1 ? ("C1: " + fn.c1) : "",
+          line3: "",
+          ttsText: fn.b2 || "",
+          _normTitle: normText((fn.labelVi || "") + " " + (fn.b2 || "")),
+          _normAll: normText(["speaking 259", fn.labelVi, fn.b2, fn.c1].join(" "))
+        });
+      });
+
+      var ckStore = (APTIS.store && typeof APTIS.store.get === "function") ? APTIS.store.get().customKeys : null;
+      var ckDecks = ckStore && Array.isArray(ckStore.decks) ? ckStore.decks : [];
+      ckDecks.forEach(function (dkObj) {
+        if (!dkObj || !Array.isArray(dkObj.items)) return;
+        var dt = String(dkObj.type || "").toLowerCase();
+        var dSk = dt.indexOf("listen") !== -1 ? "listening" : dt.indexOf("read") !== -1 ? "reading" : dt.indexOf("core") !== -1 ? "core" : "";
+        dkObj.items.forEach(function (it) {
+          if (!it) return;
+          var cid = "ckey:" + dkObj.deckId + "_" + (it.iid || "");
+          list.push({
+            kind: "playbook",
+            canonId: cid,
+            skill: dSk,
+            skills: dSk ? [dSk] : [],
+            badge: "📥 Custom · " + (dkObj.title || dkObj.deckId),
+            title: it.q || "",
+            line2: (it.a ? "✓ " + it.a : "") + (it.m ? " · " + it.m : ""),
+            line3: it.t ? ("Bẫy: " + it.t) : "",
+            ttsText: it.a || "",
+            _normTitle: normText((it.q || "") + " " + (it.a || "")),
+            _normAll: normText([cid, dkObj.title, dSk, it.q, it.a, it.m, it.t].join(" "))
+          });
+        });
+      });
+    }
+
+    if (ignoreSkillFilter || !state.skillFilter) return list;
+    var sfNorm = normText(state.skillFilter);
+    return list.filter(function (item) {
+      if (item.skill && normText(item.skill) === sfNorm) return true;
+      if (Array.isArray(item.skills)) {
+        for (var j = 0; j < item.skills.length; j++) {
+          if (normText(item.skills[j]) === sfNorm) return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  function filterAndRank(items, query, primaryKey) {
+    var nq = normText(query);
+    if (!nq) return items.slice();
+    var tokens = nq.split(" ").filter(Boolean);
+    var scored = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var hay = it._normAll || "";
+      var matched = true;
+      for (var t = 0; t < tokens.length; t++) {
+        if (hay.indexOf(tokens[t]) === -1) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+      var prim = it[primaryKey] || "";
+      var score = 1;
+      if (prim === nq) score = 100;
+      else if (prim.indexOf(nq) === 0) score = 60;
+      else if (prim.indexOf(nq) !== -1) score = 30;
+      scored.push({ item: it, score: score, idx: i });
+    }
+    scored.sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.idx - b.idx;
+    });
+    return scored.map(function (s) { return s.item; });
+  }
+
   function runSearch(query, optionalTab) {
     if (query !== undefined && query !== null) {
       state.query = String(query);
     }
-    if (optionalTab === "vocab" || optionalTab === "grammar" || optionalTab === "ipa") {
+    if (optionalTab === "vocab" || optionalTab === "grammar" || optionalTab === "ipa" || optionalTab === "playbook") {
+      if (optionalTab !== "playbook") state.skillFilter = "";
       state.activeTab = optionalTab;
     }
 
     var vocabRes = filterAndRank(getVocabIndex(), state.query, "_normWord");
     var gramRes = filterAndRank(getGrammarIndex(), state.query, "_normTitle");
     var ipaRes = filterAndRank(getIpaIndex(), state.query, "_normSymbol");
+    var pbRes = filterAndRank(getPlaybookIndex(false), state.query, "_normTitle");
 
     return {
       query: state.query,
       activeTab: state.activeTab,
+      skillFilter: state.skillFilter,
       locked: !!isAnyExamTimerRunning(),
       vocab: vocabRes,
       grammar: gramRes,
       ipa: ipaRes,
-      total: vocabRes.length + gramRes.length + ipaRes.length
+      playbook: pbRes,
+      total: vocabRes.length + gramRes.length + ipaRes.length + pbRes.length
     };
   }
 
   // ==================== EXAM TIMER LOCK ====================
   function isAnyExamTimerRunning() {
+    if (APTIS.examGuard && typeof APTIS.examGuard.isLocked === "function") {
+      if (!APTIS.examGuard.isLocked()) return null;
+      return (typeof APTIS.examGuard.getLockReason === "function" && APTIS.examGuard.getLockReason()) || "exam-guard";
+    }
     var doc = global.document;
     if (!doc) return null;
     var ids = ["core-timer-toggle", "reading-timer-toggle", "listening-timer-toggle"];
@@ -807,7 +1151,18 @@
     return null;
   }
 
+  function ensureExamGuardSubscription() {
+    if (examGuardSubscribed) return;
+    if (APTIS.examGuard && typeof APTIS.examGuard.subscribe === "function") {
+      examGuardSubscribed = true;
+      APTIS.examGuard.subscribe(function () {
+        if (state.open) renderDrawerContent();
+      });
+    }
+  }
+
   function bindTimerWatchers() {
+    ensureExamGuardSubscription();
     var doc = global.document;
     if (!doc || liveTimerIdsBound) return;
     liveTimerIdsBound = true;
@@ -851,7 +1206,7 @@
         var ns = parts[0];
         var raw = parts.slice(1).join(":");
         if (typeof global.switchTab === "function") {
-          global.switchTab(ns === "gram" ? "grammar" : ns === "voc" ? "vocab" : ns);
+          global.switchTab(ns === "gram" ? "grammar" : ns === "voc" ? "vocab" : (ns === "hack" || ns === "key" || ns === "ckey" || ns === "form") ? "playbook" : ns);
         }
         if (ns === "voc" && APTIS.modules.vocab && typeof APTIS.modules.vocab.openNode === "function") {
           APTIS.modules.vocab.openNode(raw);
@@ -859,6 +1214,8 @@
           APTIS.modules.grammar.openNode(raw);
         } else if (ns === "ipa" && APTIS.modules.ipa && typeof APTIS.modules.ipa.openNode === "function") {
           APTIS.modules.ipa.openNode(raw);
+        } else if ((ns === "hack" || ns === "key" || ns === "ckey" || ns === "form") && APTIS.modules.playbook && typeof APTIS.modules.playbook.openItem === "function") {
+          APTIS.modules.playbook.openItem(canonId);
         }
       }
       if (global.innerWidth && global.innerWidth <= 860) {
@@ -948,11 +1305,12 @@
       '<button type="button" role="tab" class="sc-tab" id="sc-tab-vocab" data-sc-tab="vocab" aria-selected="true" tabindex="0">' + esc(vLabel) + "</button>" +
       '<button type="button" role="tab" class="sc-tab" id="sc-tab-grammar" data-sc-tab="grammar" aria-selected="false" tabindex="-1">Ngữ pháp (' + gTotal + ")</button>" +
       '<button type="button" role="tab" class="sc-tab" id="sc-tab-ipa" data-sc-tab="ipa" aria-selected="false" tabindex="-1">IPA (' + iTotal + ")</button>" +
+      '<button type="button" role="tab" class="sc-tab" id="sc-tab-playbook" data-sc-tab="playbook" aria-selected="false" tabindex="-1">⚡ Mẹo/Form</button>' +
       "</div>" +
       '<div class="sc-search-bar" id="sc-search-bar">' +
-      '<label for="companion-search-input" class="visually-hidden">Tìm kiếm từ vựng, ngữ pháp hoặc âm IPA</label>' +
+      '<label for="companion-search-input" class="visually-hidden">Tìm kiếm từ vựng, ngữ pháp, âm IPA hoặc Mẹo/Form</label>' +
       '<div class="sc-search-row">' +
-      '<input type="search" id="companion-search-input" class="sc-search-input" value="' + esc(state.query) + '" placeholder="Gõ từ tiếng Anh, nghĩa Việt, mã G2-06 hoặc /əʊ/..." autocomplete="off" />' +
+      '<input type="search" id="companion-search-input" class="sc-search-input" value="' + esc(state.query) + '" placeholder="Gõ từ tiếng Anh, nghĩa Việt, mẹo, form, G2-06 hoặc /əʊ/..." autocomplete="off" />' +
       '<button type="button" class="btn btn-sm" id="sc-clear-btn" aria-label="Xóa từ khóa">Xóa</button>' +
       "</div>" +
       '<div id="sc-count-status" aria-live="polite" style="font-size:11.5px;color:var(--text-muted,#475569);font-weight:600;"></div>' +
@@ -1031,6 +1389,40 @@
       }).join("");
     }
 
+    if (tab === "playbook") {
+      var pList = res.playbook;
+      var filterBanner = state.skillFilter
+        ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-bottom:9px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;font-size:12px;color:#1e3a8a;">' +
+          '<span>🎯 Đang lọc: <strong>' + esc(state.skillFilter.toUpperCase()) + "</strong> (" + formatCountVi(pList.length) + " mục)</span>" +
+          '<button type="button" class="btn btn-xs" id="sc-clear-skill-btn">✕ Bỏ lọc kỹ năng</button>' +
+          "</div>"
+        : "";
+      if (!pList.length) {
+        return filterBanner + '<div class="sc-result-card" style="text-align:center;color:var(--text-muted);">Không tìm thấy Mẹo / Key / Form nào khớp' + (state.query ? (' "<strong>' + esc(state.query) + '</strong>"') : "") + ".</div>";
+      }
+      var pSliced = pList.slice(0, maxShow);
+      var pHtml = filterBanner + pSliced.map(function (it) {
+        return (
+          '<div class="sc-result-card">' +
+          '<div class="sc-result-top">' +
+          '<span class="sc-word" style="font-size:13.5px;">' + esc(it.title) + "</span>" +
+          '<span class="badge badge-blue">' + esc(it.badge) + "</span>" +
+          "</div>" +
+          (it.line2 ? '<div style="font-size:12.5px;color:var(--text);">' + esc(it.line2) + "</div>" : "") +
+          (it.line3 ? '<div style="font-size:11.5px;color:var(--text-muted);">' + esc(it.line3) + "</div>" : "") +
+          '<div class="sc-actions">' +
+          (it.ttsText ? '<button type="button" class="btn btn-xs" data-sc-speak="' + esc(it.ttsText) + '">🔊 Nghe</button>' : "") +
+          (it.canonId ? '<button type="button" class="btn btn-xs btn-primary" data-sc-jump="' + esc(it.canonId) + '">↗ Mở Xưởng</button>' : "") +
+          "</div>" +
+          "</div>"
+        );
+      }).join("");
+      if (pList.length > maxShow) {
+        pHtml += '<div style="text-align:center;font-size:12px;color:var(--text-muted);padding:6px 0;">Đang hiện ' + maxShow + " / " + formatCountVi(pList.length) + " kết quả — gõ thêm từ khóa để lọc nhanh hơn.</div>";
+      }
+      return pHtml;
+    }
+
     // Tab 3: IPA (44)
     var iList = res.ipa;
     if (!iList.length) {
@@ -1073,6 +1465,7 @@
     var vTotal = getVocabIndex().length;
     var gTotal = getGrammarIndex().length;
     var iTotal = getIpaIndex().length;
+    var pTotal = getPlaybookIndex(true).length;
     var vTabBtn = drawer.querySelector("#sc-tab-vocab");
     var gTabBtn = drawer.querySelector("#sc-tab-grammar");
     var iTabBtn = drawer.querySelector("#sc-tab-ipa");
@@ -1109,7 +1502,7 @@
           '<div class="sc-lock-shield" role="alert">' +
           '<div style="font-size:32px;" aria-hidden="true">🔒</div>' +
           '<div class="sc-lock-title">🔒 Đang bấm giờ phòng thi — Tra nhanh tạm khóa để bảo đảm kết quả thi thử trung thực</div>' +
-          '<div style="font-size:12.5px;color:#7f1d1d;">Hãy bấm <strong>Tạm dừng</strong> hoặc <strong>Đặt lại</strong> đồng hồ phòng thi (Core / Reading / Listening) để mở khóa tra cứu, hoặc bấm <strong>Đóng</strong> ngăn kéo này.</div>' +
+          '<div style="font-size:12.5px;color:#7f1d1d;">Hãy bấm <strong>Tạm dừng</strong> / <strong>Đặt lại</strong> đồng hồ phòng thi (hoặc <strong>🔓 Thoát Phòng thi</strong>) để mở khóa tra cứu, hoặc bấm <strong>Đóng</strong> ngăn kéo này.</div>' +
           '<button type="button" class="btn btn-sm" id="sc-lock-close-btn">✕ Đóng ngăn kéo</button>' +
           "</div>";
         var lcBtn = lockView.querySelector("#sc-lock-close-btn");
@@ -1130,10 +1523,16 @@
     }
 
     if (countStatus) {
-      var activeLen = state.activeTab === "vocab" ? res.vocab.length : state.activeTab === "grammar" ? res.grammar.length : res.ipa.length;
+      var activeLen = state.activeTab === "vocab"
+        ? res.vocab.length
+        : state.activeTab === "grammar"
+          ? res.grammar.length
+          : state.activeTab === "ipa"
+            ? res.ipa.length
+            : res.playbook.length;
       countStatus.textContent = state.query
-        ? ("Tìm thấy " + formatCountVi(activeLen) + " kết quả trong mục hiện tại (Từ vựng " + formatCountVi(res.vocab.length) + " · Ngữ pháp " + res.grammar.length + " · IPA " + res.ipa.length + ").")
-        : ("Tổng dữ liệu offline sẵn sàng: " + formatCountVi(vTotal) + " từ vựng · " + gTotal + " điểm ngữ pháp · " + iTotal + " âm IPA.");
+        ? ("Tìm thấy " + formatCountVi(activeLen) + " kết quả trong mục hiện tại (Từ vựng " + formatCountVi(res.vocab.length) + " · Ngữ pháp " + res.grammar.length + " · IPA " + res.ipa.length + " · Mẹo/Form " + formatCountVi(res.playbook.length) + ").")
+        : ("Tổng dữ liệu offline sẵn sàng: " + formatCountVi(vTotal) + " từ vựng · " + gTotal + " ngữ pháp · " + iTotal + " IPA · " + formatCountVi(pTotal) + " Mẹo/Key/Form.");
     }
   }
 
@@ -1152,7 +1551,9 @@
     var tabButtons = Array.prototype.slice.call(drawer.querySelectorAll("[data-sc-tab]"));
     tabButtons.forEach(function (btn, idx) {
       btn.addEventListener("click", function () {
-        state.activeTab = btn.getAttribute("data-sc-tab");
+        var nextTab = btn.getAttribute("data-sc-tab");
+        if (nextTab !== "playbook") state.skillFilter = "";
+        state.activeTab = nextTab;
         renderDrawerContent();
       });
       btn.addEventListener("keydown", function (e) {
@@ -1164,7 +1565,9 @@
         if (nextIdx !== null) {
           e.preventDefault();
           var target = tabButtons[nextIdx];
-          state.activeTab = target.getAttribute("data-sc-tab");
+          var nextTab = target.getAttribute("data-sc-tab");
+          if (nextTab !== "playbook") state.skillFilter = "";
+          state.activeTab = nextTab;
           renderDrawerContent();
           target.focus();
         }
@@ -1195,6 +1598,12 @@
     var body = drawer.querySelector("#sc-body");
     if (body) {
       body.addEventListener("click", function (e) {
+        var clrSkillBtn = e.target.closest ? e.target.closest("#sc-clear-skill-btn") : null;
+        if (clrSkillBtn) {
+          state.skillFilter = "";
+          renderDrawerContent();
+          return;
+        }
         var clipBtn = e.target.closest ? e.target.closest("[data-sc-clip]") : null;
         if (clipBtn) {
           playWordClipOrBrE(clipBtn.getAttribute("data-sc-word"), clipBtn.getAttribute("data-sc-clip"));
@@ -1216,14 +1625,23 @@
   // ==================== PUBLIC COMPANION CONTROLS ====================
   function open(tabOrOpts) {
     var doc = global.document;
+    ensureExamGuardSubscription();
     if (typeof tabOrOpts === "string") {
-      if (tabOrOpts === "vocab" || tabOrOpts === "grammar" || tabOrOpts === "ipa") {
+      if (tabOrOpts === "vocab" || tabOrOpts === "grammar" || tabOrOpts === "ipa" || tabOrOpts === "playbook") {
+        if (tabOrOpts !== "playbook") state.skillFilter = "";
         state.activeTab = tabOrOpts;
       } else {
         state.query = tabOrOpts;
       }
     } else if (tabOrOpts && typeof tabOrOpts === "object") {
-      if (tabOrOpts.tab) state.activeTab = tabOrOpts.tab;
+      if (tabOrOpts.tab === "vocab" || tabOrOpts.tab === "grammar" || tabOrOpts.tab === "ipa" || tabOrOpts.tab === "playbook") {
+        state.activeTab = tabOrOpts.tab;
+      }
+      if (tabOrOpts.skill !== undefined) {
+        state.skillFilter = String(tabOrOpts.skill || "").toLowerCase().trim();
+      } else if (tabOrOpts.tab && tabOrOpts.tab !== "playbook") {
+        state.skillFilter = "";
+      }
       if (tabOrOpts.query !== undefined) state.query = String(tabOrOpts.query);
     }
 

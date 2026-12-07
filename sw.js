@@ -1,16 +1,17 @@
 /* =========================================================================
-   Aptis ESOL 5-Skills Master Studio v4.5 — Offline-First Service Worker
-   Cache Version: aptis-studio-v45
+   Aptis ESOL 5-Skills Master Studio v5.1 — Offline-First Service Worker
+   Cache Version: aptis-studio-v51
    ========================================================================= */
 "use strict";
 
-const CACHE_NAME = "aptis-studio-v45";
+const CACHE_NAME = "aptis-studio-v51";
 
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./css/foundation.css",
+  "./css/playbook_v5.css",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./apps/Aptis_Speaking_B2_C1_Dung_thoi_gian_v2.html",
@@ -23,6 +24,10 @@ const PRECACHE_URLS = [
   "./data/vocab_foundation.js",
   "./data/vocab_ngsl_v45.js",
   "./data/diagnostic_error_data.js",
+  "./data/exam_hacks_v5.js",
+  "./data/digitized_keys_v5.js",
+  "./data/standard_forms_v5.js",
+  "./data/playbook_v51_data.js",
   "./js/store_v4.js",
   "./js/fsrs_engine.js",
   "./js/audio_engine.js",
@@ -34,7 +39,9 @@ const PRECACHE_URLS = [
   "./js/pwa_install.js",
   "./js/grammar_lab_v45.js",
   "./js/vocab_recall_v45.js",
-  "./js/study_companion_v45.js"
+  "./js/study_companion_v45.js",
+  "./js/playbook_studio_v5.js",
+  "./js/playbook_v51_extensions.js"
 ];
 
 function resolveUrl(relOrAbs) {

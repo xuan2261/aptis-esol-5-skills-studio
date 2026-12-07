@@ -1,5 +1,5 @@
 /* =========================================================================
-   Aptis ESOL 5-Skills Master Studio v4.0 — Unified Store & Canonical IDs
+   Aptis ESOL 5-Skills Master Studio v5.1 — Unified Store & Canonical IDs
    IIFE Classic Script -> window.APTIS.id & window.APTIS.store
    ========================================================================= */
 (function (global) {
@@ -12,8 +12,22 @@
 
   var STORE_KEY = "aptis_esol_5skills_v3_state";
   var IFRAME_KEYS = ["aptis-speaking-b2c1-timed-v1", "aptis_writing_studio_b2c1_v1"];
-  var VALID_NS_RE = /^(ipa|gram|voc|frame|trap):(.*)$/i;
+  var VALID_NS_RE = /^(ipa|gram|voc|frame|trap|hack|key|ckey|form):(.*)$/i;
   var FORBIDDEN_TOPOLOGY_KEYS = ["prereqs", "encompasses", "topology", "edges", "children"];
+  var V5_CAPS = {
+    MAX_CK_DECKS: 20,
+    MAX_CK_ITEMS_PER_DECK: 60,
+    MAX_CK_TOTAL_ITEMS: 500,
+    MAX_CK_STR_LEN: 280,
+    CUSTOM_KEYS_CAP: 204800,
+    MAX_SAVED_FORMS: 30,
+    MAX_SAVED_FORM_TEXT: 2000,
+    SAVED_FORMS_CAP: 76800,
+    MAX_BOOKMARK_PINS: 80,
+    BOOKMARKS_CAP: 8192
+  };
+  var BLOCKED_DATA_URI_RE = /data:(?:image|audio)\//i;
+  var CTRL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
   function todayDay() {
     return Math.floor(Date.now() / 86400000);
@@ -99,6 +113,269 @@
     return obj;
   }
 
+  function hasBlockedDataUri(val) {
+    return typeof val === "string" && BLOCKED_DATA_URI_RE.test(val);
+  }
+
+  function cleanV5String(val, maxLen) {
+    if (val === null || val === undefined) return "";
+    var s = String(val).replace(CTRL_CHARS_RE, "");
+    if (BLOCKED_DATA_URI_RE.test(s)) return "";
+    if (typeof maxLen === "number" && maxLen > 0 && s.length > maxLen) {
+      s = s.slice(0, maxLen);
+    }
+    return s;
+  }
+
+  function parseEpochMs(val, fallback) {
+    if (typeof val === "number") {
+      return isFinite(val) && val >= 0 ? Math.floor(val) : fallback;
+    }
+    if (typeof val === "string") {
+      var s = val.trim();
+      if (!s) return fallback;
+      if (/^\d+$/.test(s)) {
+        var num = Number(s);
+        return isFinite(num) && num >= 0 ? Math.floor(num) : fallback;
+      }
+      var ms = Date.parse(s);
+      if (isFinite(ms) && ms >= 0) return ms;
+    }
+    return fallback;
+  }
+
+  function cloneJson(val, fallback) {
+    if (val === undefined) return fallback;
+    try {
+      return JSON.parse(JSON.stringify(val));
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function sanitizeV5Node(node, maxStrLen) {
+    if (typeof node === "string") {
+      return cleanV5String(node, maxStrLen);
+    }
+    if (typeof node === "number") {
+      return isFinite(node) ? node : 0;
+    }
+    if (typeof node === "boolean") {
+      return node;
+    }
+    if (Array.isArray(node)) {
+      var arr = [];
+      for (var i = 0; i < node.length; i++) {
+        var el = node[i];
+        if (typeof el === "string" && hasBlockedDataUri(el)) continue;
+        if (el === undefined || typeof el === "function" || typeof el === "symbol") continue;
+        arr.push(sanitizeV5Node(el, maxStrLen));
+      }
+      return arr;
+    }
+    if (isPlainObject(node)) {
+      var out = {};
+      var keys = Object.keys(node);
+      for (var ki = 0; ki < keys.length; ki++) {
+        var k = keys[ki];
+        if (FORBIDDEN_TOPOLOGY_KEYS.indexOf(k) !== -1 || hasBlockedDataUri(k)) continue;
+        var v = node[k];
+        if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+        var cleanKey = cleanV5String(k, maxStrLen);
+        if (!cleanKey) continue;
+        out[cleanKey] = sanitizeV5Node(v, maxStrLen);
+      }
+      return out;
+    }
+    return null;
+  }
+
+  function findOldestSavedFormIndex(list) {
+    var oldestIdx = 0;
+    var oldestTs = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      var ts = Infinity;
+      if (it && typeof it.updatedAt === "number" && isFinite(it.updatedAt)) {
+        ts = it.updatedAt;
+      } else if (it && typeof it.updatedAt === "string") {
+        var p = Date.parse(it.updatedAt);
+        if (isFinite(p)) ts = p;
+      }
+      if (ts < oldestTs) {
+        oldestTs = ts;
+        oldestIdx = i;
+      }
+    }
+    return oldestIdx;
+  }
+
+  function sanitizeSavedFormEntry(entry) {
+    var obj = sanitizeV5Node(entry, V5_CAPS.MAX_SAVED_FORM_TEXT);
+    if (!isPlainObject(obj)) return null;
+    if (typeof obj.savedId === "string") obj.savedId = cleanV5String(obj.savedId, V5_CAPS.MAX_CK_STR_LEN);
+    if (typeof obj.formId === "string") obj.formId = cleanV5String(obj.formId, V5_CAPS.MAX_CK_STR_LEN);
+    if (typeof obj.tier === "string") obj.tier = cleanV5String(obj.tier, 32);
+    if (typeof obj.title === "string") obj.title = cleanV5String(obj.title, V5_CAPS.MAX_CK_STR_LEN);
+    if (typeof obj.renderedText === "string") {
+      obj.renderedText = cleanV5String(obj.renderedText, V5_CAPS.MAX_SAVED_FORM_TEXT);
+    }
+    return obj;
+  }
+
+  function sanitizeSimpleMap(obj, maxStrLen) {
+    if (!isPlainObject(obj)) return {};
+    var out = {};
+    var keys = Object.keys(obj);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (FORBIDDEN_TOPOLOGY_KEYS.indexOf(k) !== -1 || hasBlockedDataUri(k)) continue;
+      var cleanKey = cleanV5String(k, maxStrLen);
+      if (!cleanKey) continue;
+      var v = obj[k];
+      if (typeof v === "boolean") {
+        out[cleanKey] = v;
+      } else if (typeof v === "number") {
+        out[cleanKey] = isFinite(v) ? v : 0;
+      } else if (typeof v === "string") {
+        if (!hasBlockedDataUri(v)) {
+          out[cleanKey] = cleanV5String(v, maxStrLen);
+        }
+      }
+    }
+    return out;
+  }
+
+  function enforceV5Caps(st) {
+    if (!isPlainObject(st)) return st;
+
+    // 1) customKeys: <= 20 decks, <= 60 items/deck, <= 500 items total,
+    //    createdAt -> epoch ms, all strings <= 280 chars, block data:image/ & data:audio/, <= 204800 bytes
+    var rawCk = st.customKeys;
+    if (Array.isArray(rawCk)) {
+      rawCk = { updatedAt: Date.now(), decks: rawCk };
+    } else if (!isPlainObject(rawCk)) {
+      rawCk = { updatedAt: 0, decks: [] };
+    }
+    var rawDecks = Array.isArray(rawCk.decks) ? rawCk.decks : [];
+    var cleanDecks = [];
+    var totalItems = 0;
+    for (var di = 0; di < rawDecks.length && cleanDecks.length < V5_CAPS.MAX_CK_DECKS; di++) {
+      var rawDeck = rawDecks[di];
+      if (!isPlainObject(rawDeck)) continue;
+      var rawItems = Array.isArray(rawDeck.items) ? rawDeck.items : [];
+      var remainingTotal = V5_CAPS.MAX_CK_TOTAL_ITEMS - totalItems;
+      if (remainingTotal <= 0 && rawItems.length > 0) break;
+
+      var deck = {};
+      var dkKeys = Object.keys(rawDeck);
+      for (var dki = 0; dki < dkKeys.length; dki++) {
+        var dk = dkKeys[dki];
+        if (dk === "items" || dk === "createdAt") continue;
+        if (FORBIDDEN_TOPOLOGY_KEYS.indexOf(dk) !== -1 || hasBlockedDataUri(dk)) continue;
+        var cleanDk = cleanV5String(dk, V5_CAPS.MAX_CK_STR_LEN);
+        if (!cleanDk) continue;
+        var dv = rawDeck[dk];
+        if (dv === undefined || typeof dv === "function" || typeof dv === "symbol") continue;
+        deck[cleanDk] = sanitizeV5Node(dv, V5_CAPS.MAX_CK_STR_LEN);
+      }
+      deck.createdAt = parseEpochMs(rawDeck.createdAt, Date.now());
+
+      var cleanItems = [];
+      var itemLimit = Math.min(V5_CAPS.MAX_CK_ITEMS_PER_DECK, Math.max(0, remainingTotal));
+      for (var ii = 0; ii < rawItems.length && cleanItems.length < itemLimit; ii++) {
+        if (!isPlainObject(rawItems[ii])) continue;
+        var cleanItem = sanitizeV5Node(rawItems[ii], V5_CAPS.MAX_CK_STR_LEN);
+        if (isPlainObject(cleanItem)) {
+          cleanItems.push(cleanItem);
+        }
+      }
+      deck.items = cleanItems;
+      totalItems += cleanItems.length;
+      cleanDecks.push(deck);
+    }
+    st.customKeys = {
+      updatedAt: parseEpochMs(rawCk.updatedAt, 0),
+      decks: cleanDecks
+    };
+    while (JSON.stringify(st.customKeys).length > V5_CAPS.CUSTOM_KEYS_CAP && st.customKeys.decks.length > 0) {
+      var lastDeck = st.customKeys.decks[st.customKeys.decks.length - 1];
+      if (lastDeck && Array.isArray(lastDeck.items) && lastDeck.items.length > 0) {
+        lastDeck.items.pop();
+        if (lastDeck.items.length === 0) {
+          st.customKeys.decks.pop();
+        }
+      } else {
+        st.customKeys.decks.pop();
+      }
+    }
+
+    // 2) savedForms: <= 30 items, renderedText <= 2000 chars, block data:image/ & data:audio/, trim oldest if > 76800 bytes
+    var rawForms = Array.isArray(st.savedForms) ? st.savedForms : [];
+    var cleanForms = [];
+    for (var fi = 0; fi < rawForms.length; fi++) {
+      if (!isPlainObject(rawForms[fi])) continue;
+      var sf = sanitizeSavedFormEntry(rawForms[fi]);
+      if (sf) cleanForms.push(sf);
+    }
+    while (
+      cleanForms.length > 0 &&
+      (cleanForms.length > V5_CAPS.MAX_SAVED_FORMS || JSON.stringify(cleanForms).length > V5_CAPS.SAVED_FORMS_CAP)
+    ) {
+      var oldestIdx = findOldestSavedFormIndex(cleanForms);
+      cleanForms.splice(oldestIdx, 1);
+    }
+    st.savedForms = cleanForms;
+
+    // 3) bookmarks: { pins: <= 80 unique strings, cram72h: {}, examDayChecks: {}, reverseDone: {} }, <= 8192 bytes
+    var rawBm = st.bookmarks;
+    if (Array.isArray(rawBm)) {
+      rawBm = makeDefaultBookmarks(rawBm);
+    } else if (!isPlainObject(rawBm)) {
+      rawBm = makeDefaultBookmarks();
+    }
+    var rawPins = Array.isArray(rawBm.pins) ? rawBm.pins : [];
+    var cleanPins = [];
+    var seenPins = {};
+    for (var pi = 0; pi < rawPins.length && cleanPins.length < V5_CAPS.MAX_BOOKMARK_PINS; pi++) {
+      if (typeof rawPins[pi] !== "string" || hasBlockedDataUri(rawPins[pi])) continue;
+      var pinId = cleanV5String(rawPins[pi], V5_CAPS.MAX_CK_STR_LEN).trim();
+      if (!pinId || Object.prototype.hasOwnProperty.call(seenPins, pinId)) continue;
+      seenPins[pinId] = true;
+      cleanPins.push(pinId);
+    }
+    st.bookmarks = {
+      pins: cleanPins,
+      cram72h: sanitizeSimpleMap(rawBm.cram72h, V5_CAPS.MAX_CK_STR_LEN),
+      examDayChecks: sanitizeSimpleMap(rawBm.examDayChecks, V5_CAPS.MAX_CK_STR_LEN),
+      reverseDone: sanitizeSimpleMap(rawBm.reverseDone, V5_CAPS.MAX_CK_STR_LEN)
+    };
+    while (JSON.stringify(st.bookmarks).length > V5_CAPS.BOOKMARKS_CAP) {
+      if (st.bookmarks.pins.length > 0) {
+        st.bookmarks.pins.pop();
+      } else {
+        var edKeys = Object.keys(st.bookmarks.examDayChecks);
+        if (edKeys.length > 0) {
+          delete st.bookmarks.examDayChecks[edKeys[edKeys.length - 1]];
+        } else {
+          var crKeys = Object.keys(st.bookmarks.cram72h);
+          if (crKeys.length > 0) {
+            delete st.bookmarks.cram72h[crKeys[crKeys.length - 1]];
+          } else {
+            var rvKeys = Object.keys(st.bookmarks.reverseDone);
+            if (rvKeys.length > 0) {
+              delete st.bookmarks.reverseDone[rvKeys[rvKeys.length - 1]];
+            } else {
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    return st;
+  }
+
   function sanitizeV4State(st) {
     stripTopologyKeys(st);
     if (isPlainObject(st.userProfile)) stripTopologyKeys(st.userProfile);
@@ -115,6 +392,7 @@
         if (isPlainObject(st.errorGraph[k])) stripTopologyKeys(st.errorGraph[k]);
       });
     }
+    enforceV5Caps(st);
     return st;
   }
 
@@ -173,6 +451,15 @@
       blocks: { ipa: 0, gram: 0, vocab: 0, output: 0 },
       streak: 0,
       hist: {}
+    };
+  }
+
+  function makeDefaultBookmarks(pins) {
+    return {
+      pins: Array.isArray(pins) ? pins : [],
+      cram72h: {},
+      examDayChecks: {},
+      reverseDone: {}
     };
   }
 
@@ -242,12 +529,12 @@
     } catch (e) {}
     try {
       if (!global.document || typeof Blob === "undefined") return;
-      var payload = exportV4Payload();
+      var payload = exportV5Payload();
       var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
       var url = URL.createObjectURL(blob);
       var a = global.document.createElement("a");
       a.href = url;
-      a.download = "aptis_esol_v40_backup_" + todayIsoDate() + ".json";
+      a.download = "aptis_esol_v50_backup_" + todayIsoDate() + ".json";
       global.document.body.appendChild(a);
       a.click();
       global.document.body.removeChild(a);
@@ -316,7 +603,7 @@
 
   function writeToStorage() {
     sanitizeV4State(state);
-    state.schemaVersion = 4;
+    state.schemaVersion = 5;
 
     // On http:/https:, do not duplicate iframeData inside STORE_KEY
     var toPersist = Object.assign({}, state);
@@ -441,7 +728,31 @@
       }
     });
 
-    base.schemaVersion = 4;
+    // Initialize v5 branches safely (wrap legacy arrays if present)
+    if (Array.isArray(base.customKeys)) {
+      base.customKeys = { updatedAt: Date.now(), decks: base.customKeys };
+    } else if (!isPlainObject(base.customKeys)) {
+      base.customKeys = { updatedAt: 0, decks: [] };
+    } else if (!Array.isArray(base.customKeys.decks)) {
+      base.customKeys = Object.assign({ updatedAt: 0 }, base.customKeys, { decks: [] });
+    }
+
+    if (!Array.isArray(base.savedForms)) {
+      base.savedForms = [];
+    }
+
+    if (Array.isArray(base.bookmarks)) {
+      base.bookmarks = makeDefaultBookmarks(base.bookmarks);
+    } else if (!isPlainObject(base.bookmarks)) {
+      base.bookmarks = makeDefaultBookmarks();
+    } else {
+      if (!Array.isArray(base.bookmarks.pins)) base.bookmarks.pins = [];
+      if (!isPlainObject(base.bookmarks.cram72h)) base.bookmarks.cram72h = {};
+      if (!isPlainObject(base.bookmarks.examDayChecks)) base.bookmarks.examDayChecks = {};
+      if (!isPlainObject(base.bookmarks.reverseDone)) base.bookmarks.reverseDone = {};
+    }
+
+    base.schemaVersion = 5;
     state = sanitizeV4State(base);
     writeToStorage();
     return state;
@@ -533,8 +844,81 @@
     return getBackupStatus().shouldNudge;
   }
 
-  function exportV4Payload(legacyBase) {
+  function purgeOrphanCkeyCards(deckId) {
     get();
+    var did = String(deckId == null ? "" : deckId).trim();
+    if (!did) {
+      return { ok: false, removedCards: 0, removedPins: 0 };
+    }
+    var prefix = "ckey:" + did + "_";
+    var removedCards = 0;
+    var removedPins = 0;
+
+    if (isPlainObject(state.srsCards)) {
+      Object.keys(state.srsCards).forEach(function (k) {
+        if (k.indexOf(prefix) === 0) {
+          delete state.srsCards[k];
+          removedCards += 1;
+        }
+      });
+    }
+
+    if (isPlainObject(state.bookmarks) && Array.isArray(state.bookmarks.pins)) {
+      var prevLen = state.bookmarks.pins.length;
+      state.bookmarks.pins = state.bookmarks.pins.filter(function (pin) {
+        return typeof pin === "string" && pin.indexOf(prefix) !== 0;
+      });
+      removedPins = prevLen - state.bookmarks.pins.length;
+    }
+
+    var writeRes = writeToStorage();
+    return Object.assign({}, writeRes, {
+      removedCards: removedCards,
+      removedPins: removedPins
+    });
+  }
+
+  function getStorageMeter() {
+    get();
+    var toPersist = Object.assign({}, state);
+    if (!isFileProtocol()) {
+      delete toPersist.iframeData;
+    }
+    var storeJson = JSON.stringify(toPersist);
+    var storeBytes = storeJson ? storeJson.length : 0;
+    var customKeysBytes = JSON.stringify(state.customKeys || { updatedAt: 0, decks: [] }).length;
+    var savedFormsBytes = JSON.stringify(state.savedForms || []).length;
+    var bookmarksBytes = JSON.stringify(state.bookmarks || makeDefaultBookmarks()).length;
+    var v5TotalBytes = customKeysBytes + savedFormsBytes + bookmarksBytes;
+
+    var iframeBytes = 0;
+    if (!isFileProtocol()) {
+      try {
+        if (global.localStorage) {
+          IFRAME_KEYS.forEach(function (k) {
+            var v = global.localStorage.getItem(k);
+            if (typeof v === "string") iframeBytes += v.length;
+          });
+        }
+      } catch (e) {}
+    }
+
+    return {
+      storeBytes: storeBytes,
+      customKeysBytes: customKeysBytes,
+      savedFormsBytes: savedFormsBytes,
+      bookmarksBytes: bookmarksBytes,
+      v5TotalBytes: v5TotalBytes,
+      customKeysCap: V5_CAPS.CUSTOM_KEYS_CAP,
+      savedFormsCap: V5_CAPS.SAVED_FORMS_CAP,
+      bookmarksCap: V5_CAPS.BOOKMARKS_CAP,
+      originApproxBytes: storeBytes + iframeBytes
+    };
+  }
+
+  function exportV5Payload(legacyBase) {
+    get();
+    enforceV5Caps(state);
     var base = isPlainObject(legacyBase) ? legacyBase : {};
     var dynamicIframe = gatherLiveIframeData(
       Object.assign({}, state.iframeData || {}, isPlainObject(base.iframeData) ? base.iframeData : {})
@@ -542,8 +926,8 @@
 
     var payload = Object.assign({}, base, {
       app: "Aptis_ESOL_5_Skills_Studio",
-      version: "4.0",
-      schemaVersion: 4,
+      version: "5.0",
+      schemaVersion: 5,
       exported_at: new Date().toISOString(),
       scores: Object.assign({}, state.scores || {}, base.scores || {}),
       activeMock: Object.assign({}, state.activeMock || {}, base.activeMock || {}),
@@ -551,10 +935,13 @@
       drills: Object.assign({}, state.drills || {}, base.drills || {}),
       vocabMastered: Object.assign({}, state.vocabMastered || {}, base.vocabMastered || {}),
       iframeData: dynamicIframe,
-      userProfile: Object.assign({}, state.userProfile),
-      srsCards: Object.assign({}, state.srsCards),
-      errorGraph: Object.assign({}, state.errorGraph),
-      dailyAutopilot: Object.assign({}, state.dailyAutopilot)
+      userProfile: cloneJson(state.userProfile, {}),
+      srsCards: cloneJson(state.srsCards, {}),
+      errorGraph: cloneJson(state.errorGraph, {}),
+      dailyAutopilot: cloneJson(state.dailyAutopilot, makeDefaultAutopilot()),
+      customKeys: cloneJson(state.customKeys, { updatedAt: 0, decks: [] }),
+      savedForms: cloneJson(state.savedForms, []),
+      bookmarks: cloneJson(state.bookmarks, makeDefaultBookmarks())
     });
 
     state.userProfile.lastBackupAt = payload.exported_at;
@@ -564,7 +951,7 @@
     return payload;
   }
 
-  function importV4Payload(data) {
+  function importV5Payload(data) {
     if (!isPlainObject(data)) {
       throw new Error("Dữ liệu JSON không hợp lệ.");
     }
@@ -608,12 +995,33 @@
       }
     }
 
-    if (data.schemaVersion === 4 || isPlainObject(data.userProfile) || isPlainObject(data.srsCards) || isPlainObject(data.errorGraph)) {
+    var hasCustomKeysInData = Object.prototype.hasOwnProperty.call(data, "customKeys") && data.customKeys != null;
+    var hasSavedFormsInData = Object.prototype.hasOwnProperty.call(data, "savedForms") && data.savedForms != null;
+    var hasBookmarksInData = Object.prototype.hasOwnProperty.call(data, "bookmarks") && data.bookmarks != null;
+
+    if (
+      data.schemaVersion === 4 ||
+      data.schemaVersion === 5 ||
+      isPlainObject(data.userProfile) ||
+      isPlainObject(data.srsCards) ||
+      isPlainObject(data.errorGraph) ||
+      isPlainObject(data.dailyAutopilot) ||
+      hasCustomKeysInData ||
+      hasSavedFormsInData ||
+      hasBookmarksInData
+    ) {
       if (isPlainObject(data.userProfile)) {
         state.userProfile = Object.assign({}, state.userProfile, stripTopologyKeys(Object.assign({}, data.userProfile)));
       }
       if (isPlainObject(data.srsCards)) {
         var nextCards = {};
+        if (!hasCustomKeysInData && data.schemaVersion !== 5 && isPlainObject(state.srsCards)) {
+          Object.keys(state.srsCards).forEach(function (existingKey) {
+            if (existingKey.indexOf("ckey:") === 0 && Array.isArray(state.srsCards[existingKey]) && state.srsCards[existingKey].length >= 6) {
+              nextCards[existingKey] = state.srsCards[existingKey].slice(0, 7);
+            }
+          });
+        }
         Object.keys(data.srsCards).forEach(function (k) {
           if (Array.isArray(data.srsCards[k]) && data.srsCards[k].length >= 6) {
             nextCards[idHelper.canon("voc", k)] = data.srsCards[k].slice(0, 7);
@@ -631,6 +1039,19 @@
       // v3.1/v3.6 JSON import: rebuild srsCards cleanly from imported vocabMastered
       state.srsCards = state.srsCards || {};
     }
+
+    // Preserve local v5 branches when importing v3.6/v4.0/v4.5 JSON backups lacking those branches
+    if (hasCustomKeysInData) {
+      state.customKeys = cloneJson(data.customKeys, state.customKeys);
+    }
+    if (hasSavedFormsInData) {
+      state.savedForms = cloneJson(data.savedForms, state.savedForms);
+    }
+    if (hasBookmarksInData) {
+      state.bookmarks = cloneJson(data.bookmarks, state.bookmarks);
+    }
+
+    enforceV5Caps(state);
 
     state.userProfile.lastBackupAt = new Date().toISOString();
     state.userProfile.reviewsSinceBackup = 0;
@@ -657,11 +1078,16 @@
     shouldNudgeBackup: shouldNudgeBackup,
     getBackupStatus: getBackupStatus,
     renderBackupNudge: renderBackupNudge,
-    exportV4Payload: exportV4Payload,
-    importV4Payload: importV4Payload,
+    enforceV5Caps: enforceV5Caps,
+    purgeOrphanCkeyCards: purgeOrphanCkeyCards,
+    getStorageMeter: getStorageMeter,
+    exportV5Payload: exportV5Payload,
+    exportV4Payload: exportV5Payload,
+    importV5Payload: importV5Payload,
+    importV4Payload: importV5Payload,
     onQuotaExceeded: null
   };
 
   // Run idempotent migration immediately on load
   migrateFromV36();
-})(window);
+})(typeof window !== "undefined" ? window : globalThis);
