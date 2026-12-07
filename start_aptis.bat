@@ -2,7 +2,7 @@
 cd /d "%~dp0"
 chcp 65001 >nul
 echo ======================================================
-echo   Aptis ESOL 5-Skills Master Studio (v3.6) - Localhost
+echo   Aptis ESOL 5-Skills Master Studio (v4.5) - Localhost
 echo ======================================================
 where python >nul 2>nul
 if not errorlevel 1 (

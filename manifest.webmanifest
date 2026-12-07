@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Aptis ESOL 5-Skills Master Studio",
+  "short_name": "Aptis Studio",
+  "description": "Luyện thi 5 kỹ năng Aptis ESOL General từ mất gốc A0/A1 lên B2-C1, chạy offline.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#1e3a8a",
+  "lang": "vi",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
